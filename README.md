@@ -60,7 +60,20 @@ All test cases passed, verifying the matrix multiplication functionality for dif
 
 The testbench also verifies consecutive matrix multiplications without resetting the design between operations.
 
+### FPGA Synthesis Results
+
+Target Device: Intel Cyclone V (5CGXFC7C7F23C8)
+
+| Array Size (N × N) | Fmax (MHz) | Logic Utilization (ALMs) | Registers | DSP Blocks | Compilation Status |
+|:------------------:|:----------:|:-----------------------:|:---------:|:----------:|:------------------:|
+| 2 × 2              | 91.34      | 200                     | 135       | 4          | PASS |
+| 3 × 3              | 84.82      | 473                     | 344       | 9          | PASS |
+| 4 × 4              | 74.16      | 892                     | 649       | 16         | PASS |
+| 5 × 5              | 65.28      | 1,387                   | 1,049     | 25         | PASS |
+| 8 × 8              | 68.41      | 3,547                   | 2,826     | 64         | PASS |
+| 16 × 16            | —          | —                       | —         | —          | Compilation Failed |
+
 
 ### Project Status
 
-V1: simulation-verified, synthesis pending
+V1: simulation-verified, synthesis done
