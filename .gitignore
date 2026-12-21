@@ -1,0 +1,10 @@
+.DS_Store
+__MACOSX/
+obj/
+obj_dir/
+*.vcd
+db/
+incremental_db/
+output_files/
+work/
+transcript
