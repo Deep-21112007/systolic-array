@@ -8,3 +8,25 @@ incremental_db/
 output_files/
 work/
 transcript
+
+# Quartus
+db/
+incremental_db/
+output_files/
+simulation/
+*.qws
+*.rpt
+c5_pin_model_dump.txt
+
+# ModelSim
+work/
+rtl_work/
+*.wlf
+transcript
+msim_transcript
+modelsim.ini
+
+# editor backups and OS files
+*.bak
+.DS_Store
+__MACOSX/
