@@ -1,4 +1,4 @@
-module top_module #(parameter W=8,N=2,ACC_W=32)(
+module top_module #(parameter W=8,N=16,ACC_W=32)(
     input wire signed [W-1:0] a[N*N-1:0],
     input wire signed [W-1:0] b[N*N-1:0],
     input wire clk,

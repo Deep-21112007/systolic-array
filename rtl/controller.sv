@@ -17,47 +17,40 @@ reg [1:0] state = S0;
 reg [$clog2(3*N-2)-1:0] counter = 0 ;
 
 
-integer  r,c;
+
 
 always_comb begin
 
-    if(state==S1) begin
-        for(r = 0 ; r<N ; r =r+1) begin
-            if(counter>= r && counter-r < N) begin
+    for (int r = 0; r < N; r = r+1) begin
+        a_in[r] = 0;
+        b_in[r] = 0;
+    end
+
+    enable = 0;
+
+    if (state == S1) begin
+
+        for (int r = 0; r < N; r = r+1) begin
+            if (counter >= r && counter-r < N) begin
                 a_in[r] = a[N*r + counter-r];
             end
-            else begin
-                a_in[r] = 0;
-            end
         end
 
-        for(c = 0 ; c<N ; c =c+1) begin
-            if(counter>=c && counter-c < N) begin
+        for (int c = 0; c < N; c = c+1) begin
+            if (counter >= c && counter-c < N) begin
                 b_in[c] = b[N*(counter-c) + c];
             end
-            else begin
-                 b_in[c] = 0;
-            end
         end
 
-        for(r=0 ; r<N ; r =r+1) begin
-            for(c=0; c<N ;c =c+1) begin
-                if(counter >=r+c  && counter <= r+c+N-1) begin
-                enable[N*r + c] = 1;
-                end
-                else begin
-                enable[N*r + c] = 0;
+        for (int r = 0; r < N; r = r+1) begin
+            for (int c = 0; c < N; c = c+1) begin
+                if (counter >= r+c && counter <= r+c+N-1) begin
+                    enable[N*r + c] = 1;
                 end
             end
         end
-    end
 
-    else begin
-        a_in = '{default: '0};
-        b_in = '{default: '0};
-        enable = 0;
     end
-
 
 end
 
