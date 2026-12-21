@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820">
+<defs>
+<marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L10 5 L0 10Z" fill="#9ca3af"/></marker>
+<style>
+.label{font:600 25px Arial,sans-serif;fill:#f3f4f6;text-anchor:middle}.sub{font:20px Arial,sans-serif;fill:#d1d5db;text-anchor:middle}.pe1{font:600 24px Arial,sans-serif;fill:#ffd18a;text-anchor:middle}.pe2{font:21px Arial,sans-serif;fill:#fbbf24;text-anchor:middle}.wire{fill:none;stroke:#9ca3af;stroke-width:3;marker-end:url(#arrow)}
+</style></defs>
+<rect width="1200" height="820" fill="#171717"/>
+<!-- B column inputs -->
+<g><rect x="320" y="35" width="150" height="112" rx="14" fill="#43358e" stroke="#9b8be8"/><text class="label" x="395" y="80">B col 0</text><text class="sub" x="395" y="115">delay 0</text>
+<rect x="540" y="35" width="150" height="112" rx="14" fill="#43358e" stroke="#9b8be8"/><text class="label" x="615" y="80">B col 1</text><text class="sub" x="615" y="115">delay 1</text>
+<rect x="760" y="35" width="150" height="112" rx="14" fill="#43358e" stroke="#9b8be8"/><text class="label" x="835" y="80">B col 2</text><text class="sub" x="835" y="115">delay 2</text></g>
+<!-- A row inputs -->
+<g><rect x="35" y="235" width="205" height="112" rx="14" fill="#075b49" stroke="#2db99a"/><text class="label" x="137" y="280">A row 0</text><text class="sub" x="137" y="315">delay 0</text>
+<rect x="35" y="405" width="205" height="112" rx="14" fill="#075b49" stroke="#2db99a"/><text class="label" x="137" y="450">A row 1</text><text class="sub" x="137" y="485">delay 1</text>
+<rect x="35" y="575" width="205" height="112" rx="14" fill="#075b49" stroke="#2db99a"/><text class="label" x="137" y="620">A row 2</text><text class="sub" x="137" y="655">delay 2</text></g>
+<!-- Wires are drawn behind PE blocks -->
+<g class="wire"><path d="M395 147 V215"/><path d="M615 147 V215"/><path d="M835 147 V215"/><path d="M240 291 H320"/><path d="M240 461 H320"/><path d="M240 631 H320"/>
+<path d="M470 275 H540"/><path d="M690 275 H760"/><path d="M470 445 H540"/><path d="M690 445 H760"/><path d="M470 615 H540"/><path d="M690 615 H760"/>
+<path d="M395 335 V385"/><path d="M615 335 V385"/><path d="M835 335 V385"/><path d="M395 505 V555"/><path d="M615 505 V555"/><path d="M835 505 V555"/></g>
+<!-- 3x3 PE grid -->
+<g>
+<g><rect x="320" y="215" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="395" y="263">PE</text><text class="pe2" x="395" y="297">MAC</text></g>
+<g><rect x="540" y="215" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="615" y="263">PE</text><text class="pe2" x="615" y="297">MAC</text></g>
+<g><rect x="760" y="215" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="835" y="263">PE</text><text class="pe2" x="835" y="297">MAC</text></g>
+<g><rect x="320" y="385" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="395" y="433">PE</text><text class="pe2" x="395" y="467">MAC</text></g>
+<g><rect x="540" y="385" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="615" y="433">PE</text><text class="pe2" x="615" y="467">MAC</text></g>
+<g><rect x="760" y="385" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="835" y="433">PE</text><text class="pe2" x="835" y="467">MAC</text></g>
+<g><rect x="320" y="555" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="395" y="603">PE</text><text class="pe2" x="395" y="637">MAC</text></g>
+<g><rect x="540" y="555" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="615" y="603">PE</text><text class="pe2" x="615" y="637">MAC</text></g>
+<g><rect x="760" y="555" width="150" height="120" rx="14" fill="#704000" stroke="#d49a37"/><text class="pe1" x="835" y="603">PE</text><text class="pe2" x="835" y="637">MAC</text></g></g>
+<!-- Controller and output -->
+<g><rect x="980" y="365" width="195" height="135" rx="14" fill="#444" stroke="#aaa"/><text class="label" x="1077" y="420">Controller</text><text class="sub" x="1077" y="457">FSM + Tiling</text><path class="wire" d="M980 432 H915"/>
+<rect x="540" y="715" width="370" height="78" rx="14" fill="#444" stroke="#aaa"/><text class="label" x="725" y="763">Result Readout (C matrix)</text><path class="wire" d="M835 675 V715"/></g>
+</svg>
