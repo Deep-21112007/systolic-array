@@ -1,188 +1,306 @@
 
 `timescale 1ns/1ps
 
-module top_tb;
+module tb_top;
 
-    parameter W = 8;
     parameter N = 2;
+    parameter W = 8;
     parameter ACC_W = 32;
 
-    reg clk;
-    reg rst;
-    reg start;
+    localparam ADDR_W = $clog2(N*N);
+
+    reg clk, rst, start;
+
+    reg wr_en, wr_sel;
+    reg [ADDR_W-1:0] wr_addr;
+    reg signed [W-1:0] data;
+
+    reg [ADDR_W-1:0] rd_addr;
+
     wire done;
+    wire signed [ACC_W-1:0] rd_data;
 
-    reg signed [W-1:0] a[N*N-1:0];
-    reg signed [W-1:0] b[N*N-1:0];
-
-    wire signed [ACC_W-1:0] result[N*N-1:0];
-
-    integer expected[N*N-1:0];
+    integer A_ref [0:N*N-1];
+    integer B_ref [0:N*N-1];
+    integer C_ref [0:N*N-1];
 
     integer i, j, k;
     integer errors;
+    integer cycles;
+    integer trial_count;
 
-    localparam MAX_CYCLES = 100;
-
+    // DUT
     top_module #(
-        .W(W),
         .N(N),
+        .W(W),
         .ACC_W(ACC_W)
     ) dut (
+        .wr_en(wr_en),
+        .wr_sel(wr_sel),
+        .wr_addr(wr_addr),
+        .data(data),
+        .rd_addr(rd_addr),
         .clk(clk),
         .rst(rst),
         .start(start),
         .done(done),
-        .a(a),
-        .b(b),
-        .result(result)
+        .rd_data(rd_data)
     );
 
+    // Clock: 10 ns
     initial clk = 0;
     always #5 clk = ~clk;
 
-    task calculate_expected;
-        integer r, c, x;
-        begin
-            for (r = 0; r < N; r = r + 1) begin
-                for (c = 0; c < N; c = c + 1) begin
-                    expected[N*r + c] = 0;
+    // Write one element into A or B memory
+    // wr_sel = 0 : A memory
+    // wr_sel = 1 : B memory
 
-                    for (x = 0; x < N; x = x + 1) begin
-                        expected[N*r + c] =
-                            expected[N*r + c] +
-                            a[N*r + x] * b[N*x + c];
-                    end
-                end
-            end
-        end
+    task write_element(
+        input integer sel,
+        input integer addr,
+        input integer value
+    );
+    begin
+        wr_en   = 1;
+        wr_sel  = sel;
+        wr_addr = addr;
+        data    = value;
+
+        @(posedge clk);
+        #1;
+
+        wr_en = 0;
+    end
     endtask
 
-    task run_test;
-        input integer run_id;
+    // Load reference matrices into DUT
 
-        integer wait_cycles;
-        integer idx;
+    task load_matrices;
+    begin
+        // Load A
+        for (integer x = 0; x < N*N; x = x+1)
+            write_element(0, x, A_ref[x]);
 
-        begin
-            $display("\n========== RUN %0d ==========", run_id);
+        // Load B
+        for (integer x = 0; x < N*N; x = x+1)
+            write_element(1, x, B_ref[x]);
+    end
+    endtask
 
-            @(negedge clk);
-            start = 1;
+    // Check all N*N output elements
 
-            @(negedge clk);
-            start = 0;
+    task check_results;
+    begin
+        for (integer x = 0; x < N*N; x = x+1) begin
 
-            wait_cycles = 0;
+            rd_addr = x;
+            #1;
 
-            while ((done !== 1'b1) && (wait_cycles < MAX_CYCLES)) begin
-                @(negedge clk);
-                wait_cycles = wait_cycles + 1;
-            end
+            if (rd_data !== C_ref[x]) begin
+                $display(
+                    "FAIL: Address=%0d Expected=%0d Got=%0d",
+                    x, C_ref[x], rd_data
+                );
 
-            if (done !== 1'b1) begin
-                $display("ERROR: Timeout in RUN %0d", run_id);
                 errors = errors + 1;
             end
             else begin
-                $display("Done received after %0d cycles", wait_cycles);
-
-                for (idx = 0; idx < N*N; idx = idx + 1) begin
-                    if (result[idx] !== expected[idx]) begin
-                        $display(
-                            "ERROR: result[%0d] = %0d, Expected = %0d",
-                            idx, result[idx], expected[idx]
-                        );
-                        errors = errors + 1;
-                    end
-                    else begin
-                        $display(
-                            "PASS: result[%0d] = %0d",
-                            idx, result[idx]
-                        );
-                    end
-                end
+                $display(
+                    "PASS: Address=%0d Result=%0d",
+                    x, rd_data
+                );
             end
+
         end
+    end
     endtask
 
+
+    // One garbage-write test
+    //
+    // target_sel = 0 : corrupt one A element
+    // target_sel = 1 : corrupt one B element
+
+    task garbage_write_test(
+        input integer target_sel,
+        input integer target_addr
+    );
+    begin
+
+        $display("\n----------------------------------");
+        $display("Garbage test: sel=%0d addr=%0d",
+                 target_sel, target_addr);
+        $display("----------------------------------");
+
+        // Restore original matrices before every test
+        load_matrices();
+
+        // Start computation
+        @(negedge clk);
+        start = 1;
+
+        @(posedge clk);
+        #1;
+        start = 0;
+
+        // Verify busy was asserted
+        if (dut.busy !== 1'b1) begin
+            $display("FAIL: Busy was not asserted!");
+            errors = errors + 1;
+        end
+        else begin
+            $display("PASS: Busy asserted");
+        end
+
+        // Immediately attempt one wrong write
+        write_element(target_sel, target_addr, 37);
+
+        $display("Garbage write attempted at address %0d",
+                 target_addr);
+
+        // Wait for computation completion
+        cycles = 0;
+
+        while ((done !== 1'b1) && (cycles < (3*N + 10))) begin
+            @(negedge clk);
+            cycles = cycles + 1;
+        end
+
+        if (done !== 1'b1) begin
+            $display("FAIL: Computation timeout");
+            errors = errors + 1;
+        end
+        else begin
+            $display("PASS: Computation completed");
+
+            // Check complete matrix multiplication result
+            check_results();
+        end
+
+    end
+    endtask
+
+
+    // MAIN TEST
+
     initial begin
-        errors = 0;
+
         rst = 1;
         start = 0;
 
-        for (i = 0; i < N*N; i = i + 1) begin
-            a[i] = 0;
-            b[i] = 0;
+        wr_en = 0;
+        wr_sel = 0;
+        wr_addr = 0;
+        data = 0;
+
+        rd_addr = 0;
+
+        errors = 0;
+        cycles = 0;
+        trial_count = 0;
+
+
+        // Generate reference matrices
+
+        for (i = 0; i < N; i = i+1) begin
+            for (j = 0; j < N; j = j+1) begin
+
+                // Small nonzero signed-compatible values
+                A_ref[N*i+j] = 1 + (i % 3);
+                B_ref[N*i+j] = 1 + (j % 3);
+
+            end
         end
 
-        repeat (3) @(negedge clk);
+        // Calculate expected C = A * B
+        for (i = 0; i < N; i = i+1) begin
+            for (j = 0; j < N; j = j+1) begin
+
+                C_ref[N*i+j] = 0;
+
+                for (k = 0; k < N; k = k+1) begin
+                    C_ref[N*i+j] =
+                        C_ref[N*i+j] +
+                        A_ref[N*i+k] * B_ref[N*k+j];
+                end
+
+            end
+        end
+
+
+        // Display reference matrices
+        $display("\n========== TEST CONFIGURATION ==========");
+        $display("N = %0d", N);
+
+        $display("\nMatrix A:");
+        for (i = 0; i < N; i = i+1) begin
+            for (j = 0; j < N; j = j+1)
+                $write("%0d ", A_ref[N*i+j]);
+            $display("");
+        end
+
+        $display("\nMatrix B:");
+        for (i = 0; i < N; i = i+1) begin
+            for (j = 0; j < N; j = j+1)
+                $write("%0d ", B_ref[N*i+j]);
+            $display("");
+        end
+
+        $display("\nExpected C:");
+        for (i = 0; i < N; i = i+1) begin
+            for (j = 0; j < N; j = j+1)
+                $write("%0d ", C_ref[N*i+j]);
+            $display("");
+        end
+
+
+        // Reset
+
+        repeat (2) @(posedge clk);
+        @(negedge clk);
         rst = 0;
 
-        if (N == 2) begin
-            a[0] = 1;
-            a[1] = 2;
-            a[2] = 3;
-            a[3] = 4;
 
-            b[0] = 5;
-            b[1] = 6;
-            b[2] = 7;
-            b[3] = 8;
-        end
-        else begin
-            for (i = 0; i < N*N; i = i + 1) begin
-                a[i] = i + 1;
-                b[i] = i + 5;
-            end
+        // Garbage-write test for every A element
+
+
+        $display("\n========== TESTING A MEMORY ==========");
+
+        for (i = 0; i < N*N; i = i+1) begin
+            garbage_write_test(0, i);
+            trial_count = trial_count + 1;
         end
 
-        calculate_expected();
 
-        $display("\nExpected values for RUN 1:");
+        // Garbage-write test for every B element
 
-        for (i = 0; i < N*N; i = i + 1)
-            $display("Expected[%0d] = %0d", i, expected[i]);
+        $display("\n========== TESTING B MEMORY ==========");
 
-        run_test(1);
-
-        if (N == 2) begin
-            a[0] = -1;
-            a[1] = 2;
-            a[2] = -3;
-            a[3] = 4;
-
-            b[0] = 5;
-            b[1] = -6;
-            b[2] = 7;
-            b[3] = -8;
-        end
-        else begin
-            for (i = 0; i < N*N; i = i + 1) begin
-                a[i] = (i % 2 == 0) ? -(i+1) : (i+1);
-                b[i] = (i % 2 == 0) ? (i+5) : -(i+5);
-            end
+        for (i = 0; i < N*N; i = i+1) begin
+            garbage_write_test(1, i);
+            trial_count = trial_count + 1;
         end
 
-        calculate_expected();
 
-        $display("\nExpected values for RUN 2:");
+        // Final report
 
-        for (i = 0; i < N*N; i = i + 1)
-            $display("Expected[%0d] = %0d", i, expected[i]);
+        $display("\n======================================");
+        $display("         FINAL TEST REPORT");
+        $display("======================================");
 
-        run_test(2);
-
-        $display("\n================================");
+        $display("Matrix size       : %0d x %0d", N, N);
+        $display("Garbage test runs : %0d", trial_count);
+        $display("Errors            : %0d", errors);
 
         if (errors == 0)
-            $display("       TEST PASSED!");
+            $display("RESULT: ALL TESTS PASSED!");
         else
-            $display("       TEST FAILED! Errors = %0d", errors);
+            $display("RESULT: TEST FAILED!");
 
-        $display("================================\n");
+        $display("======================================");
 
         $finish;
+
     end
 
 endmodule
