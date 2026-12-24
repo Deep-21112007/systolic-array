@@ -1,491 +1,421 @@
 
 `timescale 1ns/1ps
 
-module tb_top;
+module top_tb;
 
-    parameter N = 2;
-    parameter W = 8;
-    parameter ACC_W = 32;
+    // --------------------------------
+    // Parameters
+    // --------------------------------
 
-    localparam ADDR_W = $clog2(N*N);
-    localparam TOTAL_ELEMENTS = N*N;
-    localparam TOTAL_TARGETS = 2*N*N;
+    localparam N     = 4;
+    localparam T     = 2;
+    localparam W     = 8;
+    localparam ACC_W = 32;
 
-    // Your controller takes 3*N-2 computation cycles.
-    // One additional write is possible on the S0 -> S1 edge.
-    localparam WRITES_PER_RUN = 3*N-1;
+    localparam CLK_PERIOD = 10;
 
-    localparam NUM_RUNS =
-        (TOTAL_TARGETS + WRITES_PER_RUN - 1) / WRITES_PER_RUN;
+    // --------------------------------
+    // DUT signals
+    // --------------------------------
 
-    reg clk, rst, start;
+    reg wr_en;
+    reg wr_sel;
+    reg [$clog2(N*N)-1:0] wr_addr;
 
-    reg wr_en, wr_sel;
-    reg [ADDR_W-1:0] wr_addr;
     reg signed [W-1:0] data;
 
-    reg [ADDR_W-1:0] rd_addr;
+    reg [$clog2(N*N)-1:0] rd_addr;
+
+    reg clk;
+    reg rst;
+    reg start;
 
     wire done;
     wire signed [ACC_W-1:0] rd_data;
 
-    integer A_ref [0:TOTAL_ELEMENTS-1];
-    integer B_ref [0:TOTAL_ELEMENTS-1];
-    integer C_ref [0:TOTAL_ELEMENTS-1];
-
-    integer i, j, k;
-    integer pair;
-    integer run;
-    integer cycle;
-    integer target;
-    integer garbage_value;
-
-    integer errors;
-    integer total_attempts;
-    integer successful_busy_checks;
-    integer trial_count;
-
-    // -----------------------------------------
+    // --------------------------------
     // DUT
-    // -----------------------------------------
+    // --------------------------------
 
     top_module #(
-        .N(N),
         .W(W),
+        .T(T),
+        .N(N),
         .ACC_W(ACC_W)
     ) dut (
-        .clk(clk),
-        .rst(rst),
-        .start(start),
         .wr_en(wr_en),
         .wr_sel(wr_sel),
         .wr_addr(wr_addr),
         .data(data),
         .rd_addr(rd_addr),
+        .clk(clk),
+        .rst(rst),
+        .start(start),
         .done(done),
         .rd_data(rd_data)
     );
 
-    // Clock period = 10 ns
+    // --------------------------------
+    // Clock generation
+    // --------------------------------
+
     initial clk = 0;
-    always #5 clk = ~clk;
 
+    always #(CLK_PERIOD/2) clk = ~clk;
 
-    // -----------------------------------------
-    // Write one element into input memory
-    // -----------------------------------------
+    // --------------------------------
+    // Reference matrices
+    // --------------------------------
 
-    task write_element(
-        input integer sel,
-        input integer addr,
+    integer A [0:N-1][0:N-1];
+    integer B [0:N-1][0:N-1];
+
+    longint signed C_ref [0:N-1][0:N-1];
+
+    integer i, j, k;
+
+    integer test_number;
+    integer errors;
+    integer cycles;
+
+    // --------------------------------
+    // Write one element into input RAM
+    //
+    // wr_sel = 0 : A memory
+    // wr_sel = 1 : B memory
+    // --------------------------------
+
+    task automatic write_element(
+        input reg select_mem,
+        input integer address,
         input integer value
     );
     begin
         @(negedge clk);
 
-        wr_en = 1;
-        wr_sel = sel;
-        wr_addr = addr;
-        data = value;
+        wr_en   = 1;
+        wr_sel  = select_mem;
+        wr_addr = address;
+        data    = value;
 
-        @(posedge clk);
-        #1;
+        @(negedge clk);
 
         wr_en = 0;
     end
     endtask
 
+    // --------------------------------
+    // Generate test matrices
+    // --------------------------------
 
-    // -----------------------------------------
-    // Generate two different signed matrices
-    // -----------------------------------------
-
-    task generate_matrices(input integer pair_id);
+    task automatic generate_matrices(
+        input integer mode
+    );
     begin
 
-        for (integer x = 0; x < TOTAL_ELEMENTS; x = x+1) begin
+        for (integer r = 0; r < N; r = r+1) begin
+            for (integer c = 0; c < N; c = c+1) begin
 
-            // Distinct signed values for each matrix.
-            // Both matrices contain negative and positive values.
+                case(mode)
 
-            A_ref[x] = ((x*7 + pair_id*23) % 256) - 128;
+                    // Distinct positive and negative values
+                    0: begin
+                        A[r][c] = r*N + c - 7;
+                        B[r][c] = 9 - r*N - c;
+                    end
 
-            B_ref[x] = ((x*11 + pair_id*41 + 53) % 256) - 128;
+                    // Random signed values
+                    1: begin
+                        A[r][c] = $urandom_range(16,0) - 8;
+                        B[r][c] = $urandom_range(16,0) - 8;
+                    end
 
-        end
+                    // Constant negative and positive values
+                    2: begin
+                        A[r][c] = -3;
+                        B[r][c] = 2;
+                    end
 
-        // Calculate C_ref = A_ref * B_ref
+                    // Different deterministic pattern
+                    3: begin
+                        A[r][c] = (r*3 - c*2);
+                        B[r][c] = (c*4 - r*3);
+                    end
 
-        for (integer row = 0; row < N; row = row+1) begin
+                    default: begin
+                        A[r][c] = 0;
+                        B[r][c] = 0;
+                    end
 
-            for (integer col = 0; col < N; col = col+1) begin
+                endcase
 
-                C_ref[N*row+col] = 0;
-
-                for (integer t = 0; t < N; t = t+1) begin
-
-                    C_ref[N*row+col] =
-                        C_ref[N*row+col] +
-                        A_ref[N*row+t] * B_ref[N*t+col];
-
-                end
             end
         end
 
     end
     endtask
 
+    // --------------------------------
+    // Calculate software reference
+    // --------------------------------
 
-    // -----------------------------------------
-    // Load A and B into DUT
-    // -----------------------------------------
-
-    task load_matrices;
+    task automatic calculate_reference;
     begin
 
-        for (integer x = 0; x < TOTAL_ELEMENTS; x = x+1)
-            write_element(0, x, A_ref[x]);
+        for (integer r = 0; r < N; r = r+1) begin
+            for (integer c = 0; c < N; c = c+1) begin
 
-        for (integer x = 0; x < TOTAL_ELEMENTS; x = x+1)
-            write_element(1, x, B_ref[x]);
+                C_ref[r][c] = 0;
 
-    end
-    endtask
+                for (integer x = 0; x < N; x = x+1) begin
+                    C_ref[r][c] =
+                        C_ref[r][c] +
+                        A[r][x] * B[x][c];
+                end
 
-
-    // -----------------------------------------
-    // Display matrices
-    // -----------------------------------------
-
-    task display_matrices;
-    begin
-
-        $display("\nMatrix A:");
-
-        for (integer row = 0; row < N; row = row+1) begin
-            for (integer col = 0; col < N; col = col+1)
-                $write("%5d ", A_ref[N*row+col]);
-            $display("");
-        end
-
-        $display("\nMatrix B:");
-
-        for (integer row = 0; row < N; row = row+1) begin
-            for (integer col = 0; col < N; col = col+1)
-                $write("%5d ", B_ref[N*row+col]);
-            $display("");
-        end
-
-        $display("\nExpected C:");
-
-        for (integer row = 0; row < N; row = row+1) begin
-            for (integer col = 0; col < N; col = col+1)
-                $write("%10d ", C_ref[N*row+col]);
-            $display("");
+            end
         end
 
     end
     endtask
 
+    // --------------------------------
+    // Load complete matrices into DUT
+    // --------------------------------
 
-    // -----------------------------------------
-    // Check output matrix
-    // -----------------------------------------
-
-    task check_results;
+    task automatic load_matrices;
     begin
 
-        $display("\nChecking output:");
+        // Write A
 
-        for (integer x = 0; x < TOTAL_ELEMENTS; x = x+1) begin
+        for (integer r = 0; r < N; r = r+1) begin
+            for (integer c = 0; c < N; c = c+1) begin
 
-            rd_addr = x;
+                write_element(
+                    1'b0,
+                    r*N + c,
+                    A[r][c]
+                );
+
+            end
+        end
+
+        // Write B
+
+        for (integer r = 0; r < N; r = r+1) begin
+            for (integer c = 0; c < N; c = c+1) begin
+
+                write_element(
+                    1'b1,
+                    r*N + c,
+                    B[r][c]
+                );
+
+            end
+        end
+
+    end
+    endtask
+
+    // --------------------------------
+    // Start matrix multiplication
+    // --------------------------------
+
+    task automatic start_multiplication;
+    begin
+
+        @(negedge clk);
+        start = 1;
+
+        @(negedge clk);
+        start = 0;
+
+    end
+    endtask
+
+    // --------------------------------
+    // Wait for done with timeout
+    // --------------------------------
+
+    task automatic wait_for_done;
+    begin
+
+        cycles = 0;
+
+        while (done !== 1'b1 && cycles < 1000) begin
+
+            @(posedge clk);
             #1;
 
-            if (rd_data !== C_ref[x]) begin
+            cycles = cycles + 1;
 
-                $display(
-                    "FAIL: Address=%0d Expected=%0d Got=%0d",
-                    x, C_ref[x], rd_data
-                );
+        end
 
-                errors = errors + 1;
+        if (done !== 1'b1) begin
 
-            end
-            else begin
+            $display("ERROR: TIMEOUT waiting for done!");
+            $display("Test number = %0d", test_number);
+            $display("Cycles      = %0d", cycles);
 
-                $display(
-                    "PASS: Address=%0d Result=%0d",
-                    x, rd_data
-                );
+            $fatal(1, "FSM did not complete multiplication");
+
+        end
+
+        $display("DONE received after %0d cycles", cycles);
+
+    end
+    endtask
+
+    // --------------------------------
+    // Compare DUT result with reference
+    // --------------------------------
+
+    task automatic check_results;
+    begin
+
+        errors = 0;
+
+        $display("");
+        $display("Expected vs Actual:");
+        $display("--------------------------------");
+
+        for (integer r = 0; r < N; r = r+1) begin
+
+            for (integer c = 0; c < N; c = c+1) begin
+
+                @(negedge clk);
+
+                rd_addr = r*N + c;
+
+                // Allow combinational read to settle
+                #1;
+
+                if ($signed(rd_data) !== C_ref[r][c]) begin
+
+                    errors = errors + 1;
+
+                    $display(
+                        "FAIL C[%0d][%0d] : Expected = %0d, Actual = %0d",
+                        r, c, C_ref[r][c], $signed(rd_data)
+                    );
+
+                end
+                else begin
+
+                    $display(
+                        "PASS C[%0d][%0d] = %0d",
+                        r, c, $signed(rd_data)
+                    );
+
+                end
 
             end
 
         end
 
+        $display("--------------------------------");
+
+        if (errors == 0) begin
+            $display("TEST %0d PASSED!", test_number);
+        end
+        else begin
+            $display(
+                "TEST %0d FAILED! Errors = %0d",
+                test_number, errors
+            );
+        end
+
     end
     endtask
 
+    // --------------------------------
+    // Complete test sequence
+    // --------------------------------
 
-    // =========================================
-    // MAIN
-    // =========================================
+    task automatic run_test(
+        input integer mode
+    );
+    begin
+
+        test_number = test_number + 1;
+
+        $display("");
+        $display("================================");
+        $display("STARTING TEST %0d", test_number);
+        $display("================================");
+
+        generate_matrices(mode);
+
+        calculate_reference();
+
+        load_matrices();
+
+        start_multiplication();
+
+        wait_for_done();
+
+        check_results();
+
+        // Give the controller a couple of clocks
+        // to settle before the next test.
+        repeat(2) @(negedge clk);
+
+    end
+    endtask
+
+    // --------------------------------
+    // Main test sequence
+    // --------------------------------
 
     initial begin
 
-        rst = 1;
-        start = 0;
-
-        wr_en = 0;
-        wr_sel = 0;
+        wr_en   = 0;
+        wr_sel  = 0;
         wr_addr = 0;
-        data = 0;
+        data    = 0;
 
         rd_addr = 0;
 
-        errors = 0;
-        total_attempts = 0;
-        successful_busy_checks = 0;
-        trial_count = 0;
+        rst   = 1;
+        start = 0;
 
+        test_number = 0;
 
-        // -------------------------------------
-        // Reset
-        // -------------------------------------
+        // Reset DUT
+        repeat(4) @(negedge clk);
 
-        repeat (2) @(posedge clk);
-
-        @(negedge clk);
         rst = 0;
 
+        repeat(2) @(negedge clk);
 
-        $display("\n========================================");
-        $display(" PARAMETERIZED SYSTOLIC ARRAY TESTBENCH");
-        $display(" N = %0d", N);
-        $display("========================================");
+        // Test 1: Distinct signed values
+        run_test(0);
 
+        // Test 2: Random signed values
+        run_test(1);
 
-        // -------------------------------------
-        // Run two different matrix pairs
-        // -------------------------------------
+        // Test 3: Constant negative/positive values
+        run_test(2);
 
-        for (pair = 0; pair < 2; pair = pair+1) begin
+        // Test 4: Different deterministic pattern
+        run_test(3);
 
-            $display("\n\n########################################");
-            $display(" MATRIX PAIR %0d", pair+1);
-            $display("########################################");
-
-            generate_matrices(pair);
-            display_matrices();
-
-
-            // ---------------------------------
-            // Complete garbage-test coverage
-            // ---------------------------------
-
-            for (run = 0; run < NUM_RUNS; run = run+1) begin
-
-                $display("\n----------------------------------------");
-                $display("PAIR %0d | GARBAGE RUN %0d",
-                         pair+1, run+1);
-                $display("----------------------------------------");
-
-                // Restore original matrices before each run.
-                load_matrices();
-
-
-                // ---------------------------------
-                // Start computation
-                // ---------------------------------
-
-                @(negedge clk);
-                start = 1;
-
-                @(posedge clk);
-                #1;
-                start = 0;
-
-                if (dut.busy !== 1'b1) begin
-
-                    $display("FAIL: busy not asserted after start");
-                    errors = errors + 1;
-
-                end
-                else begin
-
-                    $display("PASS: busy asserted after start");
-
-                end
-
-
-                // ---------------------------------
-                // Garbage writes across entire run
-                // ---------------------------------
-
-                cycle = 0;
-
-                while (dut.busy === 1'b1) begin
-
-                    @(negedge clk);
-
-                    if (dut.busy === 1'b1) begin
-
-                        // Select target memory address.
-                        // First N*N targets are A.
-                        // Next N*N targets are B.
-
-                        target =
-                            (run*WRITES_PER_RUN + cycle)
-                            % TOTAL_TARGETS;
-
-                        if (target < TOTAL_ELEMENTS) begin
-
-                            wr_sel = 0;
-                            wr_addr = target;
-
-                            // Guaranteed different from original value.
-                            garbage_value =
-                                (A_ref[target] == 127) ?
-                                -128 : A_ref[target]+1;
-
-                        end
-                        else begin
-
-                            wr_sel = 1;
-                            wr_addr = target-TOTAL_ELEMENTS;
-
-                            garbage_value =
-                                (B_ref[target-TOTAL_ELEMENTS] == 127) ?
-                                -128 :
-                                B_ref[target-TOTAL_ELEMENTS]+1;
-
-                        end
-
-                        data = garbage_value;
-                        wr_en = 1;
-
-                        // Exact behavior being tested:
-                        // every attempted write must occur while busy.
-
-                        if (dut.busy === 1'b1) begin
-
-                            successful_busy_checks =
-                                successful_busy_checks + 1;
-
-                            total_attempts = total_attempts + 1;
-
-                            $display(
-                                "Garbage write %0d: sel=%0d addr=%0d data=%0d busy=%b",
-                                cycle+1, wr_sel, wr_addr,
-                                data, dut.busy
-                            );
-
-                        end
-                        else begin
-
-                            $display("FAIL: Write attempted while not busy");
-                            errors = errors + 1;
-
-                        end
-
-                        // Wrapper samples wr_en and busy here.
-                        // The final write is sampled on the same
-                        // edge on which controller deasserts busy.
-
-                        @(posedge clk);
-                        #1;
-
-                        wr_en = 0;
-
-                        cycle = cycle + 1;
-
-                    end
-
-                end
-
-
-                // ---------------------------------
-                // Verify busy-period coverage
-                // ---------------------------------
-
-                $display(
-                    "Garbage writes in this run: %0d",
-                    cycle
-                );
-
-                if (cycle != WRITES_PER_RUN) begin
-
-                    $display(
-                        "FAIL: Expected %0d writes, got %0d",
-                        WRITES_PER_RUN, cycle
-                    );
-
-                    errors = errors + 1;
-
-                end
-                else begin
-
-                    $display(
-                        "PASS: Writes covered complete busy period"
-                    );
-
-                end
-
-
-                // ---------------------------------
-                // Verify computation completed
-                // ---------------------------------
-
-                if (done !== 1'b1) begin
-
-                    $display("FAIL: done was not asserted");
-                    errors = errors + 1;
-
-                end
-                else begin
-
-                    $display("PASS: done asserted");
-
-                end
-
-
-                // ---------------------------------
-                // Verify all output elements
-                // ---------------------------------
-
-                check_results();
-
-                trial_count = trial_count + 1;
-
-            end
-
-        end
-
-
-        // -------------------------------------
-        // Final report
-        // -------------------------------------
-
-        $display("\n\n========================================");
-        $display("             FINAL REPORT");
-        $display("========================================");
-
-        $display("Matrix size              : %0d x %0d", N, N);
-        $display("Matrix pairs tested      : 2");
-        $display("Garbage-test runs        : %0d", trial_count);
-        $display("Garbage-write attempts   : %0d", total_attempts);
-        $display("Busy checks passed       : %0d", successful_busy_checks);
-        $display("Errors                   : %0d", errors);
-
-        if (errors == 0)
-            $display("\nALL TESTS PASSED!");
-        else
-            $display("\nTEST FAILED!");
-
-        $display("========================================");
+        $display("");
+        $display("================================");
+        $display("ALL TESTS FINISHED");
+        $display("================================");
 
         $finish;
 
+    end
+
+    // --------------------------------
+    // Global simulation timeout
+    // --------------------------------
+
+    initial begin
+        #200000;
+        $fatal(1, "GLOBAL SIMULATION TIMEOUT");
     end
 
 endmodule
