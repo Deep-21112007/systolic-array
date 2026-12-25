@@ -1,4 +1,6 @@
-module top_module #(parameter W=8,T=8,N=16,ACC_W=32)(
+
+module top_module #(parameter W=8,T=4,N=16,ACC_W=32)(
+
     input wire wr_en,
     input wire wr_sel,
     input wire [$clog2(N*N)-1:0] wr_addr ,

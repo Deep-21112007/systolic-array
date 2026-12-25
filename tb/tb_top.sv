@@ -1,421 +1,213 @@
-
 `timescale 1ns/1ps
 
-module top_tb;
+module tb_top;
 
-    // --------------------------------
-    // Parameters
-    // --------------------------------
+    parameter N     = 16;
+    parameter T     = 8;
+    parameter W     = 8;
+    parameter ACC_W = 32;
+    parameter NUM_RANDOM_RUNS = 5;
 
-    localparam N     = 4;
-    localparam T     = 2;
-    localparam W     = 8;
-    localparam ACC_W = 32;
+    localparam ADDR_W = $clog2(N*N);
+    localparam NT     = N/T;
+    localparam MAX_CYCLES = 4*NT*NT*NT*(3*T) + 400;   // generous timeout
 
-    localparam CLK_PERIOD = 10;
-
-    // --------------------------------
-    // DUT signals
-    // --------------------------------
-
-    reg wr_en;
-    reg wr_sel;
-    reg [$clog2(N*N)-1:0] wr_addr;
-
+    reg clk, rst, start;
+    reg wr_en, wr_sel;
+    reg [ADDR_W-1:0] wr_addr;
     reg signed [W-1:0] data;
-
-    reg [$clog2(N*N)-1:0] rd_addr;
-
-    reg clk;
-    reg rst;
-    reg start;
-
+    reg [ADDR_W-1:0] rd_addr;
     wire done;
     wire signed [ACC_W-1:0] rd_data;
 
-    // --------------------------------
-    // DUT
-    // --------------------------------
+    integer A_ref [0:N*N-1];
+    integer B_ref [0:N*N-1];
+    integer C_ref [0:N*N-1];
 
-    top_module #(
-        .W(W),
-        .T(T),
-        .N(N),
-        .ACC_W(ACC_W)
-    ) dut (
-        .wr_en(wr_en),
-        .wr_sel(wr_sel),
-        .wr_addr(wr_addr),
-        .data(data),
-        .rd_addr(rd_addr),
-        .clk(clk),
-        .rst(rst),
-        .start(start),
-        .done(done),
-        .rd_data(rd_data)
+    integer errors;
+    integer total_runs;
+    integer cycles;
+    integer seed_dummy;
+
+    top_module #(.W(W), .N(N), .T(T), .ACC_W(ACC_W)) dut (
+        .wr_en(wr_en), .wr_sel(wr_sel), .wr_addr(wr_addr), .data(data),
+        .rd_addr(rd_addr), .clk(clk), .rst(rst), .start(start),
+        .done(done), .rd_data(rd_data)
     );
-
-    // --------------------------------
-    // Clock generation
-    // --------------------------------
 
     initial clk = 0;
+    always #5 clk = ~clk;
 
-    always #(CLK_PERIOD/2) clk = ~clk;
-
-    // --------------------------------
-    // Reference matrices
-    // --------------------------------
-
-    integer A [0:N-1][0:N-1];
-    integer B [0:N-1][0:N-1];
-
-    longint signed C_ref [0:N-1][0:N-1];
-
-    integer i, j, k;
-
-    integer test_number;
-    integer errors;
-    integer cycles;
-
-    // --------------------------------
-    // Write one element into input RAM
-    //
-    // wr_sel = 0 : A memory
-    // wr_sel = 1 : B memory
-    // --------------------------------
-
-    task automatic write_element(
-        input reg select_mem,
-        input integer address,
-        input integer value
-    );
-    begin
-        @(negedge clk);
-
-        wr_en   = 1;
-        wr_sel  = select_mem;
-        wr_addr = address;
-        data    = value;
-
-        @(negedge clk);
-
-        wr_en = 0;
-    end
-    endtask
-
-    // --------------------------------
-    // Generate test matrices
-    // --------------------------------
-
-    task automatic generate_matrices(
-        input integer mode
-    );
-    begin
-
-        for (integer r = 0; r < N; r = r+1) begin
-            for (integer c = 0; c < N; c = c+1) begin
-
-                case(mode)
-
-                    // Distinct positive and negative values
-                    0: begin
-                        A[r][c] = r*N + c - 7;
-                        B[r][c] = 9 - r*N - c;
-                    end
-
-                    // Random signed values
-                    1: begin
-                        A[r][c] = $urandom_range(16,0) - 8;
-                        B[r][c] = $urandom_range(16,0) - 8;
-                    end
-
-                    // Constant negative and positive values
-                    2: begin
-                        A[r][c] = -3;
-                        B[r][c] = 2;
-                    end
-
-                    // Different deterministic pattern
-                    3: begin
-                        A[r][c] = (r*3 - c*2);
-                        B[r][c] = (c*4 - r*3);
-                    end
-
-                    default: begin
-                        A[r][c] = 0;
-                        B[r][c] = 0;
-                    end
-
-                endcase
-
-            end
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+    function integer rand_signed8;            // uniform in [-128, 127]
+        input integer dummy;
+        begin
+            rand_signed8 = $urandom_range(0, 255) - 128;
         end
+    endfunction
 
-    end
-    endtask
-
-    // --------------------------------
-    // Calculate software reference
-    // --------------------------------
-
-    task automatic calculate_reference;
-    begin
-
-        for (integer r = 0; r < N; r = r+1) begin
-            for (integer c = 0; c < N; c = c+1) begin
-
-                C_ref[r][c] = 0;
-
-                for (integer x = 0; x < N; x = x+1) begin
-                    C_ref[r][c] =
-                        C_ref[r][c] +
-                        A[r][x] * B[x][c];
+    task compute_expected;
+        integer r, c, k;
+        begin
+            for (r = 0; r < N; r = r + 1)
+                for (c = 0; c < N; c = c + 1) begin
+                    C_ref[N*r + c] = 0;
+                    for (k = 0; k < N; k = k + 1)
+                        C_ref[N*r + c] = C_ref[N*r + c] + A_ref[N*r + k] * B_ref[N*k + c];
                 end
-
-            end
         end
-
-    end
     endtask
 
-    // --------------------------------
-    // Load complete matrices into DUT
-    // --------------------------------
-
-    task automatic load_matrices;
-    begin
-
-        // Write A
-
-        for (integer r = 0; r < N; r = r+1) begin
-            for (integer c = 0; c < N; c = c+1) begin
-
-                write_element(
-                    1'b0,
-                    r*N + c,
-                    A[r][c]
-                );
-
-            end
-        end
-
-        // Write B
-
-        for (integer r = 0; r < N; r = r+1) begin
-            for (integer c = 0; c < N; c = c+1) begin
-
-                write_element(
-                    1'b1,
-                    r*N + c,
-                    B[r][c]
-                );
-
-            end
-        end
-
-    end
-    endtask
-
-    // --------------------------------
-    // Start matrix multiplication
-    // --------------------------------
-
-    task automatic start_multiplication;
-    begin
-
-        @(negedge clk);
-        start = 1;
-
-        @(negedge clk);
-        start = 0;
-
-    end
-    endtask
-
-    // --------------------------------
-    // Wait for done with timeout
-    // --------------------------------
-
-    task automatic wait_for_done;
-    begin
-
-        cycles = 0;
-
-        while (done !== 1'b1 && cycles < 1000) begin
-
-            @(posedge clk);
-            #1;
-
-            cycles = cycles + 1;
-
-        end
-
-        if (done !== 1'b1) begin
-
-            $display("ERROR: TIMEOUT waiting for done!");
-            $display("Test number = %0d", test_number);
-            $display("Cycles      = %0d", cycles);
-
-            $fatal(1, "FSM did not complete multiplication");
-
-        end
-
-        $display("DONE received after %0d cycles", cycles);
-
-    end
-    endtask
-
-    // --------------------------------
-    // Compare DUT result with reference
-    // --------------------------------
-
-    task automatic check_results;
-    begin
-
-        errors = 0;
-
-        $display("");
-        $display("Expected vs Actual:");
-        $display("--------------------------------");
-
-        for (integer r = 0; r < N; r = r+1) begin
-
-            for (integer c = 0; c < N; c = c+1) begin
-
+    // Write every element of A then B, one per clock (driven on falling edge)
+    task load_matrices;
+        integer x;
+        begin
+            for (x = 0; x < N*N; x = x + 1) begin
                 @(negedge clk);
-
-                rd_addr = r*N + c;
-
-                // Allow combinational read to settle
-                #1;
-
-                if ($signed(rd_data) !== C_ref[r][c]) begin
-
-                    errors = errors + 1;
-
-                    $display(
-                        "FAIL C[%0d][%0d] : Expected = %0d, Actual = %0d",
-                        r, c, C_ref[r][c], $signed(rd_data)
-                    );
-
-                end
-                else begin
-
-                    $display(
-                        "PASS C[%0d][%0d] = %0d",
-                        r, c, $signed(rd_data)
-                    );
-
-                end
-
+                wr_en = 1; wr_sel = 0; wr_addr = x; data = A_ref[x];
             end
-
+            for (x = 0; x < N*N; x = x + 1) begin
+                @(negedge clk);
+                wr_en = 1; wr_sel = 1; wr_addr = x; data = B_ref[x];
+            end
+            @(negedge clk);
+            wr_en = 0;
         end
-
-        $display("--------------------------------");
-
-        if (errors == 0) begin
-            $display("TEST %0d PASSED!", test_number);
-        end
-        else begin
-            $display(
-                "TEST %0d FAILED! Errors = %0d",
-                test_number, errors
-            );
-        end
-
-    end
     endtask
 
-    // --------------------------------
-    // Complete test sequence
-    // --------------------------------
-
-    task automatic run_test(
-        input integer mode
-    );
-    begin
-
-        test_number = test_number + 1;
-
-        $display("");
-        $display("================================");
-        $display("STARTING TEST %0d", test_number);
-        $display("================================");
-
-        generate_matrices(mode);
-
-        calculate_reference();
-
-        load_matrices();
-
-        start_multiplication();
-
-        wait_for_done();
-
-        check_results();
-
-        // Give the controller a couple of clocks
-        // to settle before the next test.
-        repeat(2) @(negedge clk);
-
-    end
+    // Pulse start for one clock and check the handshake
+    task pulse_start;
+        begin
+            @(negedge clk); start = 1;
+            @(negedge clk); start = 0;
+            if (dut.busy !== 1'b1) begin
+                $display("  FAIL: busy not high right after start");
+                errors = errors + 1;
+            end
+            if (done !== 1'b0) begin
+                $display("  FAIL: done not low right after start");
+                errors = errors + 1;
+            end
+        end
     endtask
 
-    // --------------------------------
-    // Main test sequence
-    // --------------------------------
+    // Compare the whole result matrix, reading in the cycle done is first seen
+    task check_all(input integer run_id);
+        integer x, bad;
+        begin
+            bad = 0;
+            for (x = 0; x < N*N; x = x + 1) begin
+                rd_addr = x;
+                #1;
+                if (rd_data !== C_ref[x]) begin
+                    bad = bad + 1;
+                    errors = errors + 1;
+                    if (bad <= 5)
+                        $display("  FAIL run %0d: C[%0d][%0d] got %0d expected %0d",
+                                 run_id, x/N, x%N, rd_data, C_ref[x]);
+                end
+            end
+            if (bad == 0) $display("  PASS run %0d (%0d cycles from start)", run_id, cycles);
+            else          $display("  run %0d: %0d wrong elements", run_id, bad);
+        end
+    endtask
+
+    // One full run: load, start, (optionally spam garbage writes), wait, check
+    task run_once(input integer run_id, input integer garbage);
+        begin
+            compute_expected;
+            load_matrices;
+            pulse_start;
+            cycles = 0;
+            while (done !== 1'b1 && cycles < MAX_CYCLES) begin
+                if (garbage) begin
+                    wr_en   = 1;
+                    wr_sel  = $urandom_range(0, 1);
+                    wr_addr = $urandom_range(0, N*N-1);
+                    data    = rand_signed8(0);
+                end
+                @(negedge clk);
+                cycles = cycles + 1;
+            end
+            wr_en = 0;
+            total_runs = total_runs + 1;
+            if (done !== 1'b1) begin
+                $display("  FAIL run %0d: timeout (done never rose)", run_id);
+                errors = errors + 1;
+            end
+            else check_all(run_id);
+        end
+    endtask
+
+    // ------------------------------------------------------------------
+    // Test sequence
+    // ------------------------------------------------------------------
+    integer i, t;
 
     initial begin
+        errors = 0; total_runs = 0; cycles = 0;
+        rst = 1; start = 0; wr_en = 0; wr_sel = 0; wr_addr = 0; data = 0; rd_addr = 0;
 
-        wr_en   = 0;
-        wr_sel  = 0;
-        wr_addr = 0;
-        data    = 0;
+        $display("\n=== tb_top: N=%0d T=%0d (tiles per side = %0d) ===", N, T, NT);
+        $display("Expected cycles ~ (N/T)^3*(3T-2) + 2*(N/T)^2 = %0d",
+                 NT*NT*NT*(3*T-2) + 2*NT*NT);
 
-        rd_addr = 0;
-
-        rst   = 1;
-        start = 0;
-
-        test_number = 0;
-
-        // Reset DUT
-        repeat(4) @(negedge clk);
-
+        repeat (3) @(negedge clk);
         rst = 0;
+        repeat (2) @(negedge clk);
 
-        repeat(2) @(negedge clk);
+        // 1. identity: C must equal B
+        $display("\n[1] Identity matrix times random B");
+        for (i = 0; i < N*N; i = i + 1) begin
+            A_ref[i] = ((i / N) == (i % N)) ? 1 : 0;
+            B_ref[i] = rand_signed8(0);
+        end
+        run_once(1, 0);
 
-        // Test 1: Distinct signed values
-        run_test(0);
+        // 2. extreme values
+        $display("\n[2] Extreme values");
+        for (i = 0; i < N*N; i = i + 1) begin A_ref[i] = -128; B_ref[i] = -128; end
+        run_once(2, 0);
+        for (i = 0; i < N*N; i = i + 1) begin A_ref[i] = -128; B_ref[i] = 127; end
+        run_once(3, 0);
 
-        // Test 2: Random signed values
-        run_test(1);
+        // 3. random, back to back, no reset
+        $display("\n[3] %0d random runs, no reset in between", NUM_RANDOM_RUNS);
+        for (t = 0; t < NUM_RANDOM_RUNS; t = t + 1) begin
+            for (i = 0; i < N*N; i = i + 1) begin
+                A_ref[i] = rand_signed8(0);
+                B_ref[i] = rand_signed8(0);
+            end
+            run_once(10 + t, 0);
+        end
 
-        // Test 3: Constant negative/positive values
-        run_test(2);
+        // 4. garbage writes during the whole run must be ignored
+        $display("\n[4] Garbage writes on every cycle of the run (must be ignored)");
+        for (t = 0; t < 3; t = t + 1) begin
+            for (i = 0; i < N*N; i = i + 1) begin
+                A_ref[i] = rand_signed8(0);
+                B_ref[i] = rand_signed8(0);
+            end
+            run_once(20 + t, 1);
+        end
 
-        // Test 4: Different deterministic pattern
-        run_test(3);
+        // 5. normal run again after the garbage runs (memories must be loadable)
+        $display("\n[5] Normal run after the garbage runs");
+        for (i = 0; i < N*N; i = i + 1) begin
+            A_ref[i] = rand_signed8(0);
+            B_ref[i] = rand_signed8(0);
+        end
+        run_once(30, 0);
 
-        $display("");
-        $display("================================");
-        $display("ALL TESTS FINISHED");
-        $display("================================");
-
+        $display("\n==========================================");
+        $display(" Matrix %0dx%0d on %0dx%0d array | runs: %0d | errors: %0d",
+                 N, N, T, T, total_runs, errors);
+        if (errors == 0) $display(" RESULT: ALL TESTS PASSED");
+        else             $display(" RESULT: TEST FAILED");
+        $display("==========================================\n");
         $finish;
-
-    end
-
-    // --------------------------------
-    // Global simulation timeout
-    // --------------------------------
-
-    initial begin
-        #200000;
-        $fatal(1, "GLOBAL SIMULATION TIMEOUT");
     end
 
 endmodule

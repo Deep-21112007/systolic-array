@@ -148,6 +148,7 @@ always @(posedge clk) begin
                 end
                 else if(bi < (N/T)-1 && bj == (N/T)-1) begin
                     bi <= bi +1 ;
+						  bj <= 0 ;
                     state <= S3;
                     clr <= 1;
                 end

@@ -40,14 +40,9 @@ always_comb begin
 end
 
 always @(posedge clk) begin
-    if(rst) begin
-        for(int i =0 ; i < N*N ; i = i+1) begin
-            a_mem[i] <= 0;
-            b_mem[i]<= 0;
-        end
-    end
 
-    else if (busy ==0) begin
+
+    if (busy ==0) begin
 
         if (wr_en ) begin
             if(wr_sel) begin
